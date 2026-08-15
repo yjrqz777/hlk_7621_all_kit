@@ -1,0 +1,119 @@
+Index: linux-3.10.14/drivers/net/raeth/raether.c
+===================================================================
+--- linux-3.10.14.orig/drivers/net/raeth/raether.c	2020-02-20 18:04:28.137939089 +0800
++++ linux-3.10.14/drivers/net/raeth/raether.c	2020-02-21 12:19:33.028731059 +0800
+@@ -1237,30 +1237,85 @@
+ }
+ 
+ #if defined (CONFIG_RT_3052_ESW)
++int raeth_get_wan_port(char *port)
++{
++	struct file *fp;
++	int ret = 0;
++	
++	
++	fp = filp_open("/tmp/neteth", O_RDONLY, 0);
++	if (IS_ERR(fp))
++	    return -1;
++
++	if (fp->f_op && fp->f_op->read) {
++	    if (fp->f_op->read(fp, port, 6, &fp->f_pos) > 0) {
++			ret = 0;
++    	} else {
++			ret = -1;
++		}
++	}
++	filp_close(fp, NULL);
++
++	return ret;
++}
++
+ void kill_sig_workq(struct work_struct *work)
+ {
+ 	struct file *fp;
+ 	char pid[8];
+ 	struct task_struct *p = NULL;
++	static unsigned long stat;
++	unsigned long stat_curr;
++	char port[8] = {0};
++	int i;
++
++	raeth_get_wan_port(port);
++
+ 
+ 	//read udhcpc pid from file, and send signal USR2,USR1 to get a new IP
+-	fp = filp_open("/var/run/udhcpc.pid", O_RDONLY, 0);
++	fp = filp_open("/var/run/udhcpc-eth0.2.pid", O_RDONLY, 0);
+ 	if (IS_ERR(fp))
+ 	    return;
+ 
+ 	if (fp->f_op && fp->f_op->read) {
+ 	    if (fp->f_op->read(fp, pid, 8, &fp->f_pos) > 0) {
+ #if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,35)
+-		p = pid_task(find_get_pid(simple_strtoul(pid, NULL, 10)),  PIDTYPE_PID);
++			p = pid_task(find_get_pid(simple_strtoul(pid, NULL, 10)),  PIDTYPE_PID);
+ #else
+-		p = find_task_by_pid(simple_strtoul(pid, NULL, 10));
++			p = find_task_by_pid(simple_strtoul(pid, NULL, 10));
+ #endif
+ 
+-		if (NULL != p) {
+-		    send_sig(SIGUSR2, p, 0);
+-		    send_sig(SIGUSR1, p, 0);
++			if (NULL != p) {
++				stat_curr = *((volatile u32 *)(RALINK_ETH_SW_BASE+0x80));
++#if 0
++#ifdef CONFIG_WAN_AT_P0
++				//link down --> link up : send signal to user application
++				//link up --> link down : ignore
++				if ((stat & (1<<25)) || !(stat_curr & (1<<25))) {
++#else
++				if ((stat & (1<<29)) || !(stat_curr & (1<<29))) {
++#endif
++					send_sig(SIGUSR2, p, 0);
++				} else {
++					send_sig(SIGUSR1, p, 0);
++				}
++#else
++				for (i = 0; i < 5; i++) {
++					if (port[i] == 'W') {
++						if ( !(stat_curr & (1<<(25+i))) ) {
++							printk("Port%d Down \n", i);
++							send_sig(SIGUSR2, p, 0);
++						} else {
++							printk("Port%d Up \n", i);
++							send_sig(SIGUSR1, p, 0);
++						}
++					}
++				}
++
++#endif
++//				stat = stat_curr;
++			}
+ 		}
+-	    }
+ 	}
+ 	filp_close(fp, NULL);
+ 
+@@ -2155,6 +2210,7 @@
+ 	if (reg_int_val & PORT_ST_CHG) {
+ 		printk("RT305x_ESW: Link Status Changed\n");
+ 
++#if 0
+ 		stat_curr = *((volatile u32 *)(RALINK_ETH_SW_BASE+0x80));
+ #ifdef CONFIG_WAN_AT_P0
+ 		//link down --> link up : send signal to user application
+@@ -2164,10 +2220,10 @@
+ 		if ((stat & (1<<29)) || !(stat_curr & (1<<29)))
+ #endif
+ 			goto out;
+-
++#endif
+ 		schedule_work(&ei_local->kill_sig_wq);
+-out:
+-		stat = stat_curr;
++//out:
++//		stat = stat_curr;
+ 	}
+ 
+ #endif // defined(CONFIG_RALINK_RT6855) || defined(CONFIG_RALINK_RT6855A)//

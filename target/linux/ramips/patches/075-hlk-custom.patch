@@ -1,0 +1,416 @@
+Index: linux-3.10.14/arch/mips/ralink/init.c
+===================================================================
+--- linux-3.10.14.orig/arch/mips/ralink/init.c	2020-05-08 17:15:23.073767326 +0800
++++ linux-3.10.14/arch/mips/ralink/init.c	2020-05-09 09:14:59.218102413 +0800
+@@ -822,6 +822,42 @@
+ #endif
+ }
+ 
++void hlk_wifi_led_light(void)
++{
++	(*((volatile u32 *)(RALINK_SYSCTL_BASE + 0x64))) |= 0x1;
++	
++	(*((volatile u32 *)(RALINK_SYSCTL_BASE + 0x604))) |= (1<<12);
++	(*((volatile u32 *)(RALINK_SYSCTL_BASE + 0x644))) |= (1<<12);
++}
++EXPORT_SYMBOL(hlk_wifi_led_light);
++
++void hlk_wifi_led_lightoff(void)
++{
++	(*((volatile u32 *)(RALINK_SYSCTL_BASE + 0x64))) |= 0x1;
++	
++	(*((volatile u32 *)(RALINK_SYSCTL_BASE + 0x604))) |= (1<<12);
++	(*((volatile u32 *)(RALINK_SYSCTL_BASE + 0x634))) |= (1<<12);
++}
++EXPORT_SYMBOL(hlk_wifi_led_lightoff);
++
++struct timer_list hlk_alive_timer;
++EXPORT_SYMBOL(hlk_alive_timer);
++
++static void hlk_alive_timer_func(unsigned long unused)
++{
++	static int status = 0;
++	if (status == 0) {
++		status = 1;
++		hlk_wifi_led_light();
++	} else {
++		status = 0;
++		hlk_wifi_led_lightoff();
++	}
++	init_timer(&hlk_alive_timer);
++	hlk_alive_timer.expires = jiffies + HZ/20;
++	add_timer(&hlk_alive_timer);
++}
++
+ int serial_init(unsigned long wBaud)
+ {
+         serial_setbrg(wBaud);
+@@ -841,6 +877,12 @@
+ 	_prom_argv = (int *)fw_arg1;
+ 	_prom_envp = (int *)fw_arg2;
+ #endif
++	hlk_wifi_led_light();
++	
++	init_timer(&hlk_alive_timer);
++
++	hlk_alive_timer.function = hlk_alive_timer_func;
++	hlk_alive_timer.expires = jiffies + HZ/20;
+ 
+ 	prom_init_cmdline();
+ 
+Index: linux-3.10.14/drivers/char/ralink_gpio.c
+===================================================================
+--- linux-3.10.14.orig/drivers/char/ralink_gpio.c	2020-05-08 17:15:23.085767326 +0800
++++ linux-3.10.14/drivers/char/ralink_gpio.c	2020-05-09 09:26:06.982118970 +0800
+@@ -308,6 +308,11 @@
+ #endif
+ }
+ EXPORT_SYMBOL(ralink_gpio_led_set);
++extern int hlk_get_flashId(u8 *rxbuf, int n_rx);
++extern int hlk_get_flashname(void);
++extern int hlk_set_flashmode(char *mode);
++extern struct timer_list hlk_alive_timer;
++
+ 
+ #if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,35)
+ long ralink_gpio_ioctl(struct file *file, unsigned int req,
+@@ -837,6 +842,80 @@
+ #else
+ 		printk(KERN_ERR NAME ": gpio led support not built\n");
+ #endif
++	break;
++	case HLK_GET_FLASHID_HIGH:
++		do {
++			unsigned char flashIdStr[12];
++			unsigned long long flashId;
++			unsigned long high;
++			int ret;
++			
++			ret = hlk_get_flashId((u8 *)flashIdStr, 12);
++			if (ret != 0) {
++				printk(KERN_ERR NAME "HLK Get FlashId Failed.\n");
++			} else {
++				flashId = *(unsigned long long *)&flashIdStr[4];
++				high = (unsigned long)(flashId>>32);
++				//printk("FlashId :%llx\n", flashId);
++				//copy_to_user((char *)&arg , (char *)&flashId, 4);
++				put_user(high, (int __user *)arg);
++			}
++		} while(0);
++		break;
++	case HLK_GET_FLASHID_LOW:
++		do {
++			unsigned char flashIdStr[12];
++			unsigned long long flashId;
++			unsigned long low;
++			int ret;
++			
++			ret = hlk_get_flashId((u8 *)flashIdStr, 12);
++			if (ret != 0) {
++				printk(KERN_ERR NAME "HLK Get FlashId Failed.\n");
++			} else {
++				flashId = *(unsigned long long *)&flashIdStr[4];
++				low = (unsigned long)(flashId);
++				//printk("FlashId :%llx\n", flashId);
++				//copy_to_user((char *)&arg , (char *)&low, sizeof());
++				put_user(low, (int __user *)arg);
++			}
++		} while(0);
++		break;
++	case HLK_GET_FLASHNAME:
++		do {
++			int nameId;
++			nameId = hlk_get_flashname();
++			put_user(nameId, (int __user *)arg);
++		} while (0);
++		break;
++	case HLK_SET_FLASH4BYTE:
++		do {
++			int ret;
++			ret = hlk_set_flashmode("4byte");
++		} while (0);
++		break;
++	case HLK_SET_FLASH3BYTE:
++		do {
++			int ret;
++			ret = hlk_set_flashmode("3byte");
++		} while (0);
++		break;
++	case HLK_CLOSE_ALIVE_TIMER:
++	 	del_timer(&hlk_alive_timer);
++		break;
++	case HLK_GET_CHIPID1:
++		do {
++			unsigned long id_1;
++			id_1 = le32_to_cpu(*(volatile u32 *)(RALINK_SYSCTL_BASE));
++			put_user(id_1, (int __user *)arg);
++		} while (0);
++		break;
++	case HLK_GET_CHIPID2:
++		do {
++			unsigned long id_2;
++			id_2 = le32_to_cpu(*(volatile u32 *)(RALINK_SYSCTL_BASE+4));
++			put_user(id_2, (int __user *)arg);
++		} while (0);
+ 		break;
+ 	default:
+ 		return -ENOIOCTLCMD;
+@@ -2557,6 +2636,7 @@
+ #ifdef CONFIG_RALINK_GPIO_LED
+ 	ralink_gpio_led_init_timer();
+ #endif
++	//hlk_wifi_led_light();
+ 	printk("Ralink gpio driver initialized\n");
+ 	return 0;
+ }
+Index: linux-3.10.14/drivers/char/ralink_gpio.h
+===================================================================
+--- linux-3.10.14.orig/drivers/char/ralink_gpio.h	2020-05-08 17:15:23.085767326 +0800
++++ linux-3.10.14/drivers/char/ralink_gpio.h	2020-05-09 08:54:52.046072480 +0800
+@@ -182,7 +182,14 @@
+ #define	RALINK_GPIO9564_CLEAR		0x33
+ 
+ #endif
+-
++#define HLK_GET_FLASHID_HIGH  0x188
++#define HLK_GET_FLASHID_LOW  0x189
++#define HLK_GET_FLASHNAME   0x18a
++#define HLK_SET_FLASH4BYTE  	0x18b
++#define HLK_SET_FLASH3BYTE 		0x18c
++#define HLK_CLOSE_ALIVE_TIMER	0x18d
++#define HLK_GET_CHIPID1			0x18e
++#define HLK_GET_CHIPID2			0x18f
+ /*
+  * Address of RALINK_ Registers
+  */
+Index: linux-3.10.14/drivers/mtd/ralink/ralink_bbu_spi.c
+===================================================================
+--- linux-3.10.14.orig/drivers/mtd/ralink/ralink_bbu_spi.c	2015-12-31 12:16:10.000000000 +0800
++++ linux-3.10.14/drivers/mtd/ralink/ralink_bbu_spi.c	2020-05-09 09:33:21.486129744 +0800
+@@ -1246,6 +1246,7 @@
+ static int ramtd_erase(struct mtd_info *mtd, struct erase_info *instr)
+ {
+ 	u32 addr,len;
++	unsigned long flags;
+ 
+ 	//printk("%s: addr:%x len:%x\n", __func__, instr->addr, instr->len);
+ 	/* sanity checks */
+@@ -1271,6 +1272,7 @@
+ #endif
+ 	/* now erase those sectors */
+ 	while (len > 0) {
++		local_irq_save(flags);
+ 		if (raspi_erase_sector(addr)) {
+ 			instr->state = MTD_ERASE_FAILED;
+ #ifdef TWO_SPI_FLASH
+@@ -1280,11 +1282,13 @@
+ #if defined (CONFIG_RALINK_MT7621) && (defined (CONFIG_FB_MEDIATEK_TRULY) || defined(CONFIG_FB_MEDIATEK_ILITEK))
+ 			spin_unlock(&flash_lock);
+ #endif
++			local_irq_restore(flags);
+ 			return -EIO;
+ 		}
+ 
+ 		addr += mtd->erasesize;
+ 		len -= mtd->erasesize;
++		local_irq_restore(flags);
+ 	}
+ 
+ #ifdef TWO_SPI_FLASH
+@@ -1306,6 +1310,7 @@
+ 	size_t *retlen, u_char *buf)
+ {
+ 	size_t rdlen = 0;
++	unsigned long flags;
+ 
+ 	ra_dbg("%s: from:%x len:%x \n", __func__, from, len);
+ 
+@@ -1443,6 +1448,7 @@
+ #else
+ 		more = 4;
+ #endif
++		local_irq_save(flags);
+ 		if (len - rdlen <= more) {
+ #ifdef MORE_BUF_MODE
+ 			rc = bbu_mb_spic_trans(STM_OP_RD_DATA, from, (buf+rdlen), 0, (len-rdlen), SPIC_READ_BYTES, FLASH_USE);
+@@ -1461,6 +1467,7 @@
+ #endif
+ 			if (rc != 0) {
+ 				printk("%s: failed\n", __func__);
++				local_irq_restore(flags);
+ 				break;
+ 			}
+ 			rdlen = len;
+@@ -1483,11 +1490,13 @@
+ #endif
+ 			if (rc != 0) {
+ 				printk("%s: failed\n", __func__);
++				local_irq_restore(flags);
+ 				break;
+ 			}
+ 			rdlen += more;
+ 			from += more;
+ 		}
++		local_irq_restore(flags);
+ 	} while (rdlen < len);
+ 
+ #ifndef MORE_BUF_MODE
+@@ -1574,6 +1583,7 @@
+ 	char *wrbuf;
+ #endif
+ 	int count = 0;
++	unsigned long flags;
+ 
+ 	ra_dbg("%s: to:%x len:%x \n", __func__, to, len);
+ 	if (retlen)
+@@ -1664,6 +1674,7 @@
+ #else
+ 			more = 4;
+ #endif
++			local_irq_save(flags);
+ 			if (wrlen <= more) {
+ #ifdef MORE_BUF_MODE
+ 				bbu_mb_spic_trans(STM_OP_PAGE_PGRM, wrto, wrbuf, wrlen, 0, SPIC_WRITE_BYTES, FLASH_USE);
+@@ -1686,6 +1697,7 @@
+ 				raspi_wait_ready(100);
+ 				raspi_write_enable();
+ 			}
++			local_irq_restore(flags);
+ 		} while (wrlen > 0);
+ #endif
+ 		//printk("%s : to:%llx page_size:%x ret:%x\n", __func__, to, page_size, rc);
+@@ -1969,6 +1981,114 @@
+     unregister_mtd_chip_driver(&raspi_chipdrv);
+ }
+ 
++#ifndef OPCODE_RD_UNI
++#define OPCODE_RD_UNI 0x4B
++#endif
++
++extern int hlk_get_flashId(u8 *rxbuf, int n_rx);
++int hlk_get_flashId(u8 *rxbuf, int n_rx)
++{
++	/*
++		The Read Unique ID Number instruction accesses a factory-set read-only 64-bit number that is unique to
++		each W25Q256FV device. The ID number can be used in conjunction with user software methods to help
++		prevent copying or cloning of a system. The Read Unique ID instruction is initiated by driving the /CS pin
++		low and shifting the instruction code “4Bh” followed by a four bytes of dummy clocks. After which, the 64-
++		bit ID is shifted out on the falling edge of CLK as shown in Figure 42
++	*/
++	u8 code = OPCODE_RD_UNI;
++	int retval;
++	retval = bbu_mb_spic_trans(code, 0, rxbuf, 1, 12, SPIC_READ_BYTES, FLASH_USE);
++	//retval = bbu_spic_trans(code, 0, rxbuf, 1, 3, SPIC_READ_BYTES);
++	
++	return retval;
++}
++EXPORT_SYMBOL(hlk_get_flashId);
++
++
++int hlk_get_flashname(void)
++{
++	struct chip_info *info, *match;
++	u8 buf[5];
++	u32 jedec, weight;
++	int i = 0;
++
++	raspi_read_devid(buf, 5);
++	jedec = (u32)((u32)(buf[1] << 24) | ((u32)buf[2] << 16) | ((u32)buf[3] <<8) | (u32)buf[4]);
++	
++	weight = 0xffffffff;
++	match = &chips_data[0];
++	for (i = 0; i < ARRAY_SIZE(chips_data); i++) {
++		info = &chips_data[i];
++		if (info->id == buf[0]) {
++			if ((u8)(info->jedec_id >> 24 & 0xff) == buf[1] &&
++				(u8)(info->jedec_id >> 16 & 0xff) == buf[2])
++				return i;
++
++			if (weight > (info->jedec_id ^ jedec)) {
++				weight = info->jedec_id ^ jedec;
++				match = info;
++			}
++		}
++	}
++
++	return i;
++}
++EXPORT_SYMBOL(hlk_get_flashname);
++
++static void flash_always_to_3byte(void)
++{
++    u8 sr;
++
++    bbu_spic_trans(0xE9, 0, NULL, 1, 0, 0, FLASH_USE);
++
++    raspi_read_rg(0x15, &sr);
++    printk("Before Read Status Register-3 : %x\n", sr);
++
++    sr &= ~(1<<1);
++    raspi_write_enable();
++    raspi_write_rg(0x11, &sr);
++
++    //raspi_write_disable();
++
++    raspi_read_rg(0x15, &sr);
++    printk("After  Read Status Register-3 : %x\n", sr);
++}
++
++static void flash_always_to_4byte(void)
++{
++    u8 sr;
++
++
++    raspi_4byte_mode(1);
++
++    raspi_write_enable();
++    bbu_spic_trans(0xB7, 0, NULL, 1, 0, 0, FLASH_USE);
++    //raspi_write_disable();
++
++    raspi_read_rg(0x15, &sr);
++    printk("Before Read Status Register-3 : %x\n", sr);
++
++    sr |= (1<<1);
++
++    raspi_write_enable();
++    raspi_write_rg(0x11, &sr);
++
++    //raspi_write_disable();
++    raspi_read_rg(0x15, &sr);
++    printk("After  Read Status Register-3 : %x\n", sr);
++
++}
++
++int hlk_set_flashmode(char *mode)
++{
++	if (0 == strcmp(mode, "4byte")) {
++		flash_always_to_4byte();
++	} else {
++		flash_always_to_3byte();
++	}
++	return 0;
++}
++EXPORT_SYMBOL(hlk_set_flashmode);
+ 
+ module_init(raspi_init);
+ module_exit(raspi_exit);
+Index: linux-3.10.14/init/main.c
+===================================================================
+--- linux-3.10.14.orig/init/main.c	2015-12-31 11:56:25.000000000 +0800
++++ linux-3.10.14/init/main.c	2020-05-09 09:11:11.394096764 +0800
+@@ -468,6 +468,7 @@
+ 	vmalloc_init();
+ }
+ 
++extern struct timer_list hlk_alive_timer;
+ asmlinkage void __init start_kernel(void)
+ {
+ 	char * command_line;
+@@ -560,6 +561,7 @@
+ 	WARN(!irqs_disabled(), "Interrupts were enabled early\n");
+ 	early_boot_irqs_disabled = false;
+ 	local_irq_enable();
++	add_timer(&hlk_alive_timer);
+ 
+ 	kmem_cache_init_late();
+ 
