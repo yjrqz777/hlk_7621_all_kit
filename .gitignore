@@ -1,6 +1,4 @@
-openwrt14.07-SDK-MT7621/dl/
+openwrt14.07-SDK-MT7621/dl/*
 openwrt14.07-SDK-MT7621/*.tar.gz
-*.tar.gz
-*.tag.gz
 *.tag.gz
 openwrt14.07-SDK-MT7621/dl.tag.gz
