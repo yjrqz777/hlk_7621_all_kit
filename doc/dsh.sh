@@ -1,0 +1,1 @@
+npx @deepseek-ai/dsh web --port 3081
