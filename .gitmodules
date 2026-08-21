@@ -1,0 +1,6 @@
+[submodule "hlk_7621_all_kit_new"]
+	path = hlk_7621_all_kit_new
+	url = https://github.com/yjrqz777/hlk_7621_all_kit_new
+[submodule "hlk_7621_all_kit_old"]
+	path = hlk_7621_all_kit_old
+	url = https://github.com/yjrqz777/hlk_7621_all_kit_old
