@@ -6,6 +6,10 @@
 - 构建系统：OpenWrt 14.07 官方 buildsystem（ramips 平台 / MT7621）
 - 源码目录：`openwrt14.07-SDK-MT7621/`
 
+
+
+[hlk_7621_all_kit_old 官方版本源码](https://github.com/yjrqz777/hlk_7621_all_kit_old)
+[hlk_7621_all_kit_new 最新移植源码](https://github.com/yjrqz777/hlk_7621_all_kit_new)
 ## 迁移到 OpenWrt 24.10.8
 
 板卡已实测确认（32MB W25Q256、内核偏移 0x50000、uImage 格式、厂商分区表、串口 115200），
